@@ -46,6 +46,15 @@ def setup_logging() -> None:
     )
 
 
+def load_manifest() -> dict:
+        manifest_path = Path(".f5tts_manifest.json").resolve()
+        if not manifest_path.exists():
+            print(f"Manifest not found: {manifest_path}")
+            print("Run prepare_for_training.py first.")
+            sys.exit(1)
+        with open(manifest_path) as f:
+            return json.load(f)
+
 def load_config(path: str) -> dict:
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
@@ -155,12 +164,11 @@ def synthesize_test_set(
         )
 
     # Vocab path: same vocab the model was trained with
-    f5_data_dir = Path(f"data/{cfg['data']['dataset_name']}_{cfg['data']['tokenizer']}")
+    manifest = load_manifest()
+    f5_data_dir = Path(manifest["f5tts_data_dir"])
     vocab_path = f5_data_dir / "vocab.txt"
     if not vocab_path.exists():
-        # Fall back to the pretrained checkpoint's vocab
-        vocab_path = Path(cfg["pretrained"]["local_dir"]) / cfg["pretrained"]["vocab_filename"]
-
+        vocab_path = Path(manifest["vocab_file"])
     logger.info(f"Loading checkpoint: {checkpoint_path}")
     logger.info(f"Loading vocoder: vocos")
     vocoder = load_vocoder()
@@ -386,7 +394,11 @@ def main() -> None:
     cfg = load_config(args.config)
     if args.no_metrics:
         cfg["validation"]["compute_metrics"] = False
-
+    if not Path(args.checkpoint).is_absolute():
+        manifest = load_manifest()
+        candidate = Path(manifest["f5tts_ckpts_dir"]) / args.checkpoint
+        if candidate.exists():
+            args.checkpoint = str(candidate)
     checkpoint_path = Path(args.checkpoint)
     if not checkpoint_path.exists():
         logger.error(f"Checkpoint not found: {checkpoint_path}")

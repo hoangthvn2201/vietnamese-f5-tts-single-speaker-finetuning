@@ -19,107 +19,66 @@
 # Verify the model_filename matches what's in the HF repo (usually .pt or .safetensors)
 pretrained:
   hf_repo: "zalopay/vietnamese-tts"
-  model_filename: "model_960000.pt"            # check repo for current filename
+  model_filename: "model_960000.pt"            # verify against actual repo
   vocab_filename: "vocab.txt"
   local_dir: "./ckpts/pretrained"
-
+ 
 # -----------------------------------------------------------------------------
-# Data (output of the previous stage 1 pipeline)
+# Data (output of the previous stage)
 # -----------------------------------------------------------------------------
 data:
-  prepared_dir: "../f5tts_data_prep/prepared_dataset"  # from stage 1 output
-  dataset_name: "vi_singlespeaker"             # used by F5-TTS to find data
-  tokenizer: "custom"                          # use the Vietnamese vocab.txt
-  # Final F5-TTS data path: data/{dataset_name}_{tokenizer}/
-
+  prepared_dir: "../data_preparation/prepared_dataset"  # match Stage 1 default
+  dataset_name: "vi_singlespeaker"             # used by F5-TTS to find data/ckpt dirs
+  tokenizer: "custom"
+ 
 # -----------------------------------------------------------------------------
 # Model architecture (F5TTS_v1_Base — must match the checkpoint)
 # -----------------------------------------------------------------------------
 model:
   exp_name: "F5TTS_v1_Base"                    # F5TTS_v1_Base | F5TTS_Base | E2TTS_Base
-  # Architecture is determined by exp_name; do NOT change unless you know
-  # your checkpoint is a different architecture.
-
+ 
 # -----------------------------------------------------------------------------
-# Training hyperparameters
+# Training hyperparameters (only fields actually consumed by upstream)
 # -----------------------------------------------------------------------------
 training:
-  # Learning rate: 1e-5 is the conservative finetune default. Going lower
-  # (5e-6) makes training more stable but slower; going higher (2e-5) risks
-  # forgetting the pretrained voice quality.
   learning_rate: 1.0e-5
-  weight_decay: 0.01
   max_grad_norm: 1.0
-
-  # Batch sizing.
-  # batch_size_type=frame is more stable across variable-length clips.
-  # batch_size_per_gpu is in MEL FRAMES, not samples. Tune to fit your VRAM:
-  #   - 24 GB (RTX 3090/4090):  ~1600
-  #   - 40 GB (A100-40):        ~3200
-  #   - 80 GB (H100/A100-80):   ~6400
-  batch_size_type: "frame"                     # "frame" or "sample"
-  batch_size_per_gpu: 1600
-  max_samples: 64                              # max samples per batch regardless of frames
-  grad_accumulation_steps: 1                   # raise if your GPU is small
-
-  # Run length.
-  # F5-TTS counts updates (gradient steps), not epochs. With 15-20h data and
-  # batch_size_per_gpu=1600 frames, expect roughly 3000-5000 updates per epoch
-  # on a single GPU. 50-100 epochs (i.e., 150k-500k updates) is overkill — the
-  # best checkpoint usually emerges between 30-60k updates. Leave epochs high
-  # and stop manually based on validation listening.
-  epochs: 100
-  num_warmup_updates: 1000                     # short warmup since pretrained
-
-  # Mixed precision: bf16 is preferred (more stable than fp16 for flow matching).
-  # If your GPU is older (V100, T4), use fp16 instead.
-  mixed_precision: "bf16"                      # "bf16" | "fp16" | "no"
-  bnb_optimizer: false                         # bitsandbytes 8-bit optimizer (saves VRAM)
-
-  # Tokenizer (must match the pretrained checkpoint)
+ 
+  # Batch sizing (frame mode — counts mel frames, not samples)
+  batch_size_type: "frame"
+  batch_size_per_gpu: 1600                     # 24GB GPU; raise for bigger
+  max_samples: 64
+  grad_accumulation_steps: 1
+ 
+  # Run length
+  epochs: 100                                  # upper bound; stop manually based on listening
+  num_warmup_updates: 1000
+ 
+  mixed_precision: "bf16"                      # bf16 | fp16 | no
+  bnb_optimizer: false
+ 
   tokenizer: "custom"
-
+ 
 # -----------------------------------------------------------------------------
-# Checkpointing & logging
+# Checkpointing — F5-TTS controls the LOCATION (manifest tracks it).
+# These flags only control the CADENCE.
 # -----------------------------------------------------------------------------
 checkpointing:
-  save_per_updates: 2000                       # save every N updates
-  last_per_updates: 2000                       # also save 'last.pt' every N updates
-  keep_last_n_checkpoints: 10                  # rolling window of recent saves
-  ckpts_dir: "./ckpts/vi_singlespeaker"
-
+  save_per_updates: 2000
+  last_per_updates: 2000
+  keep_last_n_checkpoints: 10
+ 
 logging:
-  logger: "tensorboard"                        # "tensorboard" | "wandb" | null
-  log_samples: true                            # F5-TTS will synthesize samples during training
-  wandb_project: null                          # set if logger=wandb
-  wandb_run_name: null
-
+  logger: "tensorboard"                        # tensorboard | wandb | null
+  log_samples: true                            # F5-TTS synthesizes samples internally
+ 
 # -----------------------------------------------------------------------------
-# In-training validation samples (synthesized by F5-TTS at save points)
+# Out-of-training validation (run via synth_validation.py)
 # -----------------------------------------------------------------------------
-# These are synthesized periodically during training so you can listen to
-# progression. Pick 2-4 reference audio clips from your training data and
-# diverse text prompts that exercise tones, numbers, and edge cases.
-in_training_samples:
-  ref_audio_paths:
-    - "../f5tts_data_prep/prepared_dataset/wavs/utt_00000000.wav"
-  ref_texts:
-    - "TRANSCRIPT OF THE REFERENCE AUDIO ABOVE"  # CHANGE: must match the WAV
-  sample_text_prompts:
-    - "Xin chào, hôm nay là một ngày đẹp trời ở Hà Nội."
-    - "Tôi thích uống cà phê đen vào buổi sáng."
-    - "Số điện thoại của tôi là không chín tám bảy sáu năm bốn ba hai một."
-
-# -----------------------------------------------------------------------------
-# Out-of-training validation (run separately via synth_validation.py)
-# -----------------------------------------------------------------------------
-# A more thorough fixed test set for periodic listening + objective metrics.
-# Run `python synth_validation.py --checkpoint ckpts/.../model_xxxxx.pt`
-# whenever you want a quality snapshot.
 validation:
-  ref_audio: "../f5tts_data_prep/prepared_dataset/wavs/utt_00000000.wav"
-  ref_text: "TRANSCRIPT OF THE REFERENCE AUDIO ABOVE"  # CHANGE: must match
-  test_sentences_file: "./vi_test_sentences.txt"      # one sentence per line
+  ref_audio: "../data_preparation/prepared_dataset/wavs/utt_00000000.wav"
+  ref_text: "REPLACE WITH THE ACTUAL TRANSCRIPT OF THE REF AUDIO ABOVE"
+  test_sentences_file: "./vi_test_sentences.txt"
   output_dir: "./validation_outputs"
-  compute_metrics: true                                # UTMOS + ASR-WER
+  compute_metrics: true
   asr_model: "vinai/PhoWhisper-large"

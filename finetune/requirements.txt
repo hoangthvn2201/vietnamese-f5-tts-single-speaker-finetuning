@@ -1,0 +1,30 @@
+# Core
+numpy>=1.24
+pandas>=2.0
+pyyaml>=6.0
+tqdm>=4.65
+ 
+# HuggingFace
+huggingface-hub>=0.20
+transformers>=4.40
+ 
+# Training infrastructure (F5-TTS uses accelerate)
+accelerate>=0.27
+torch>=2.0
+torchaudio>=2.0
+ 
+# Audio I/O
+soundfile>=0.12
+ 
+# Validation metrics
+jiwer>=3.0
+ 
+# F5-TTS inference dependencies
+cached_path>=1.5
+ 
+# Optional: experiment tracking
+tensorboard>=2.15
+# wandb>=0.16  # uncomment if logging.logger=wandb
+ 
+# Optional: 8-bit optimizers (for low-VRAM training, set bnb_optimizer=true)
+# bitsandbytes>=0.43

@@ -568,36 +568,47 @@ def _estimate_snr(audio_path: str, sr: int, frame_ms: int = 50) -> float:
 
 def stage_5_finalize(cfg: dict, work_dir: Path) -> None:
     """Copy/symlink WAVs into output_dir and write F5-TTS-compatible metadata.
-
-    F5-TTS finetune expects LJSpeech-style metadata: one line per utterance
-    in the form `audio_id|transcript`. Train/val split is at the metadata level;
-    no need to physically separate WAV files.
+ 
+    Output format (matching upstream `prepare_csv_wavs.py` requirements):
+        audio_file|text
+        /abs/path/to/wavs/utt_00000000.wav|<transcript>
     """
     df = pd.read_csv(work_dir / "04_quality_filtered.csv")
-
-    out_dir = Path(cfg["output"]["output_dir"])
-    wav_dir = out_dir / cfg["output"]["audio_subdir"]
+ 
+    # ---- empty-dataset guard ----
+    if len(df) == 0:
+        logger.error(
+            "No clips survived filtering. Nothing to finalize.\n"
+            "  Inspect work/04_quality_metrics.csv to see metric distributions,\n"
+            "  then loosen thresholds in config.yaml (utmos_threshold, max_wer,\n"
+            "  min_snr_db) and re-run stage 4 with --force-rerun."
+        )
+        sys.exit(1)
+ 
+    out_dir = Path(cfg["output"]["output_dir"]).resolve()
+    wav_dir = (out_dir / cfg["output"]["audio_subdir"]).resolve()
     wav_dir.mkdir(parents=True, exist_ok=True)
     copy_audio = cfg["output"]["copy_audio"]
-
+ 
     rows = []
     for r in tqdm(df.itertuples(), total=len(df), desc="Stage 5: copy"):
-        src = Path(r.audio_path)
+        src = Path(r.audio_path).resolve()
         dst = wav_dir / src.name
         if dst.exists():
             dst.unlink()
         if copy_audio:
             shutil.copy2(src, dst)
         else:
-            dst.symlink_to(src.resolve())
+            dst.symlink_to(src)
         rows.append({
-            "audio_id": src.stem,
+            "audio_file": str(dst),                  # ABSOLUTE path required by upstream
+            "audio_id": src.stem,                    # kept for our own bookkeeping
             "text": r.text,
-            "duration_sec": r.duration_sec,
+            "duration_sec": float(r.duration_sec),
         })
-
+ 
     final = pd.DataFrame(rows)
-
+ 
     # ---- shuffle and split ----
     train_frac = cfg["output"]["train_frac"]
     seed = cfg["output"]["split_seed"]
@@ -605,34 +616,47 @@ def stage_5_finalize(cfg: dict, work_dir: Path) -> None:
     n_train = int(len(final) * train_frac)
     train = final.iloc[:n_train].reset_index(drop=True)
     val = final.iloc[n_train:].reset_index(drop=True)
-
-    def _write_meta(df_part: pd.DataFrame, path: Path) -> None:
-        with open(path, "w", encoding="utf-8") as f:
-            for r in df_part.itertuples():
-                f.write(f"{r.audio_id}|{r.text}\n")
-
-    _write_meta(final, out_dir / "metadata.csv")
-    _write_meta(train, out_dir / "metadata_train.csv")
-    _write_meta(val, out_dir / "metadata_val.csv")
-
+ 
+    # ---- write F5-TTS-compatible metadata.csv (header + absolute paths) ----
+    _write_meta_f5tts(final, out_dir / "metadata.csv")
+    _write_meta_f5tts(train, out_dir / "metadata_train.csv")
+    _write_meta_f5tts(val,   out_dir / "metadata_val.csv")
+ 
+    # ---- stats (guarded for empty splits, just in case) ----
+    def _opt(series, fn, default=0.0):
+        return float(fn(series)) if len(series) else float(default)
+ 
     stats = {
         "total_clips": int(len(final)),
         "train_clips": int(len(train)),
-        "val_clips": int(len(val)),
-        "total_hours": float(final["duration_sec"].sum() / 3600),
-        "mean_duration_sec": float(final["duration_sec"].mean()),
-        "median_duration_sec": float(final["duration_sec"].median()),
-        "min_duration_sec": float(final["duration_sec"].min()),
-        "max_duration_sec": float(final["duration_sec"].max()),
+        "val_clips":   int(len(val)),
+        "total_hours": _opt(final["duration_sec"], lambda s: s.sum() / 3600),
+        "mean_duration_sec":   _opt(final["duration_sec"], lambda s: s.mean()),
+        "median_duration_sec": _opt(final["duration_sec"], lambda s: s.median()),
+        "min_duration_sec":    _opt(final["duration_sec"], lambda s: s.min()),
+        "max_duration_sec":    _opt(final["duration_sec"], lambda s: s.max()),
         "sample_rate": cfg["audio"]["target_sample_rate"],
     }
-    with open(out_dir / "data_stats.json", "w") as f:
+    with open(out_dir / "data_stats.json", "w", encoding="utf-8") as f:
         json.dump(stats, f, indent=2, ensure_ascii=False)
-
+ 
     logger.info(f"Stage 5 done: {len(final)} clips ({stats['total_hours']:.2f}h)")
     logger.info(f"  train={len(train)}, val={len(val)}")
-    logger.info(f"  output dir: {out_dir.resolve()}")
-    logger.info(f"  metadata:   {(out_dir / 'metadata.csv').resolve()}")
+    logger.info(f"  output dir: {out_dir}")
+    logger.info(f"  metadata:   {out_dir / 'metadata.csv'}  (F5-TTS format)")
+ 
+ 
+def _write_meta_f5tts(df_part: pd.DataFrame, path: Path) -> None:
+    """Write metadata in the format upstream F5-TTS prepare_csv_wavs.py expects:
+        line 1: audio_file|text         <-- header is REQUIRED
+        line N: /abs/path/to/wav|text   <-- absolute path is REQUIRED
+    """
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("audio_file|text\n")
+        for r in df_part.itertuples():
+            # Defensive: forbid pipe character in text since it's our delimiter
+            text = str(r.text).replace("|", "/")
+            f.write(f"{r.audio_file}|{text}\n")
 
 
 # =============================================================================
