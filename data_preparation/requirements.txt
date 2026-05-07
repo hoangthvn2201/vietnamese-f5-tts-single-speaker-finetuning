@@ -1,0 +1,26 @@
+# Core
+numpy>=1.24
+pandas>=2.0
+pyyaml>=6.0
+tqdm>=4.65
+
+# HuggingFace
+datasets>=2.14
+transformers>=4.40
+huggingface-hub>=0.20
+
+# Audio I/O & processing
+soundfile>=0.12
+librosa>=0.10
+pyloudnorm>=0.1.1
+torchaudio>=2.0
+
+# PyTorch (install matching CUDA build separately if needed; see README)
+torch>=2.0
+
+# Vietnamese text normalization
+vinorm>=2.0.7
+underthesea>=6.7.0
+
+# WER computation
+jiwer>=3.0

@@ -1,0 +1,81 @@
+# =============================================================================
+# F5-TTS Vietnamese Single-Speaker Data Preparation Config
+# =============================================================================
+# All paths, thresholds, and toggles for the 5-stage pipeline.
+# Stage 1: Load HuggingFace dataset + audio preprocessing (resample/normalize)
+# Stage 2: Vietnamese text normalization (vinorm)
+# Stage 3: ASR verification with PhoWhisper
+# Stage 4: Quality filtering (UTMOS, SNR, WER)
+# Stage 5: Finalize for F5-TTS (LJSpeech-style metadata + train/val split)
+# =============================================================================
+
+# Working directory: stores intermediate CSVs and processed audio.
+# Final output goes to `output.output_dir` below.
+work_dir: ./work
+
+# -----------------------------------------------------------------------------
+# Source dataset (HuggingFace Hub)
+# -----------------------------------------------------------------------------
+dataset:
+  hf_name: "your-org/your-vietnamese-tts-dataset"  # CHANGE ME
+  hf_split: "train"
+  hf_subset: null                  # e.g. "vi" for multilingual datasets, else null
+  audio_field: "audio"             # field name in the dataset
+  text_field: "text"               # field name for transcripts
+  hf_token: null                   # set if dataset is gated
+  max_samples: null                # set to e.g. 100 for a dry-run smoke test
+
+# -----------------------------------------------------------------------------
+# Audio processing
+# -----------------------------------------------------------------------------
+audio:
+  target_sample_rate: 24000        # F5-TTS standard
+  target_loudness_lufs: -23.0      # broadcast-style loudness target
+  min_duration_sec: 2.0            # drop clips shorter than this
+  max_duration_sec: 14.0           # drop clips longer than this (split externally if needed)
+  trim_top_db: 30                  # silence-trim threshold (dB below peak)
+  apply_peak_limit: true           # cap peaks at 0.99 to prevent clipping
+  min_snr_db: 20.0                 # quality filter (computed in stage 4)
+
+# -----------------------------------------------------------------------------
+# Vietnamese text normalization
+# -----------------------------------------------------------------------------
+text:
+  apply_vinorm: true               # expand numbers, dates, abbreviations to spoken form
+  lowercase: false                 # F5-TTS keeps original casing
+  preserve_diacritics: true        # NEVER set false for Vietnamese (kills tones)
+  strip_chars: ""                  # extra chars to remove (rarely needed)
+  min_chars: 3                     # drop very short transcripts after normalization
+  max_chars: 400                   # drop suspiciously long transcripts
+
+# -----------------------------------------------------------------------------
+# ASR verification (transcript ↔ audio agreement)
+# -----------------------------------------------------------------------------
+asr_verification:
+  enabled: true
+  model: "vinai/PhoWhisper-large"  # SOTA Vietnamese ASR; use medium/small for speed
+  batch_size: 8                    # tune to your GPU memory
+  language: "vi"
+  max_wer: 0.15                    # drop clips where ASR disagrees too much
+
+# -----------------------------------------------------------------------------
+# Quality scoring
+# -----------------------------------------------------------------------------
+quality:
+  compute_utmos: true              # learned MOS predictor
+  utmos_threshold: 3.5             # production-quality bar
+  compute_snr: true
+  # Note: min_snr_db lives under `audio` since SNR is fundamentally an audio property
+
+# -----------------------------------------------------------------------------
+# Output (F5-TTS-ready dataset)
+# -----------------------------------------------------------------------------
+output:
+  output_dir: ./prepared_dataset
+  audio_subdir: wavs
+  train_frac: 0.99                 # 99/1 split; single-speaker data needs little val
+  split_seed: 42
+  copy_audio: true                 # false = symlink to save disk space
+
+logging:
+  level: INFO
